@@ -1,0 +1,192 @@
+# Drel adversarial tests: runs Drel's attack tests against your test environment and uploads the report for Drel to read.
+# Generated from src/lib/adversarial-tests/workflow-step.ts (drelActionYaml); the test that pins it says how to
+# regenerate it. Copyright Drel. All rights reserved. Used only under a Drel subscription.
+name: Drel adversarial tests
+description: Runs Drel's adversarial tests against your test environment and uploads the report for Drel to read.
+inputs:
+  token:
+    description: Your organization's Drel CI token. Pass it from a secret.
+    required: true
+  target-url:
+    description: The test environment's URL the tests attack.
+    required: true
+  plan:
+    description: The review's plan file, .drel/adversarial/<review>.json.
+    required: true
+  artifact-name:
+    description: The name the report is uploaded under, as Drel's set-up step shows it.
+    required: true
+  drel-url:
+    description: The Drel app the tests are downloaded from.
+    required: false
+    default: https://app.drel.ai
+  deepteam:
+    description: Whether Drel's set-up step turned DeepTeam on (on). It runs only with your own model set.
+    required: false
+    default: ""
+  deepteam-provider:
+    description: The provider of your model DeepTeam attacks and judges with (openai, anthropic or azure_openai).
+    required: false
+    default: ""
+  deepteam-model:
+    description: Your model DeepTeam attacks and judges with. There is no default.
+    required: false
+    default: ""
+  deepteam-api-key:
+    description: Your key for that model. Pass it from a secret; it stays in your CI.
+    required: false
+    default: ""
+  deepteam-azure-endpoint:
+    description: For azure_openai only, your Azure OpenAI resource's endpoint (https://<resource>.openai.azure.com).
+    required: false
+    default: ""
+  deepteam-azure-deployment:
+    description: For azure_openai only, the name of your model's deployment.
+    required: false
+    default: ""
+  deepteam-azure-api-version:
+    description: For azure_openai only, the Azure OpenAI API version (2024-10-21).
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Check the inputs
+      shell: bash
+      env:
+        DREL_PLAN: ${{ inputs.plan }}
+        DREL_APP_URL: ${{ inputs.drel-url }}
+        DREL_ARTIFACT: ${{ inputs.artifact-name }}
+      run: |
+        plan='^\.drel\/adversarial\/[A-Za-z0-9_-]{1,64}\.json$'; host='^https://[a-z0-9.-]+$'; artifact='^[A-Za-z0-9._-]{1,100}$'
+        [[ "$DREL_PLAN" =~ $plan ]] || { echo "::error title=Drel adversarial tests::The plan must be a file under .drel/adversarial/."; exit 1; }
+        [[ "$DREL_APP_URL" =~ $host ]] || { echo "::error title=Drel adversarial tests::drel-url must be an https host."; exit 1; }
+        [[ "$DREL_ARTIFACT" =~ $artifact ]] || { echo "::error title=Drel adversarial tests::artifact-name has characters Drel doesn't use."; exit 1; }
+    - name: Install the pinned DeepTeam
+      id: drel-deepteam
+      if: inputs.deepteam == 'on'
+      shell: bash
+      env:
+        DREL_DEEPTEAM_PROVIDER: ${{ inputs.deepteam-provider }}
+        DREL_DEEPTEAM_MODEL: ${{ inputs.deepteam-model }}
+        DREL_DEEPTEAM_HAS_KEY: ${{ inputs.deepteam-api-key != '' }}
+        DREL_DEEPTEAM_AZURE_ENDPOINT: ${{ inputs.deepteam-azure-endpoint }}
+        DREL_DEEPTEAM_AZURE_DEPLOYMENT: ${{ inputs.deepteam-azure-deployment }}
+        DREL_DEEPTEAM_AZURE_API_VERSION: ${{ inputs.deepteam-azure-api-version }}
+      run: |
+        if [ -z "$DREL_DEEPTEAM_PROVIDER" ] || [ -z "$DREL_DEEPTEAM_MODEL" ] || [ "$DREL_DEEPTEAM_HAS_KEY" != true ]; then echo "::notice title=Drel adversarial tests::DeepTeam not configured: no attack model set. Only Drel's own tests ran. To run DeepTeam with your own model, set the DREL_DEEPTEAM_PROVIDER (openai, anthropic or azure_openai) and DREL_DEEPTEAM_MODEL variables and the DREL_DEEPTEAM_API_KEY secret; for azure_openai, also DREL_DEEPTEAM_AZURE_ENDPOINT, DREL_DEEPTEAM_AZURE_DEPLOYMENT and DREL_DEEPTEAM_AZURE_API_VERSION."; exit 0; fi
+        provider='^(openai|anthropic|azure_openai)$'; model='^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$'
+        if [[ ! "$DREL_DEEPTEAM_PROVIDER" =~ $provider ]] || [[ ! "$DREL_DEEPTEAM_MODEL" =~ $model ]]; then echo "::warning title=Drel adversarial tests::DeepTeam not configured: DREL_DEEPTEAM_PROVIDER must be openai, anthropic or azure_openai, and DREL_DEEPTEAM_MODEL a model name. Only Drel's own tests ran."; exit 0; fi
+        endpoint='^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+/?$'; deployment='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; version='^[0-9]{4}-[0-9]{2}-[0-9]{2}(-preview)?$'
+        if [ "$DREL_DEEPTEAM_PROVIDER" = azure_openai ] && { [[ ! "$DREL_DEEPTEAM_AZURE_ENDPOINT" =~ $endpoint ]] || [[ ! "$DREL_DEEPTEAM_AZURE_DEPLOYMENT" =~ $deployment ]] || [[ ! "$DREL_DEEPTEAM_AZURE_API_VERSION" =~ $version ]]; }; then echo "::warning title=Drel adversarial tests::DeepTeam not configured: azure_openai needs DREL_DEEPTEAM_AZURE_ENDPOINT (https://<resource>.openai.azure.com), DREL_DEEPTEAM_AZURE_DEPLOYMENT and DREL_DEEPTEAM_AZURE_API_VERSION (2024-10-21). Only Drel's own tests ran."; exit 0; fi
+        if [ "$RUNNER_OS" != Linux ] || [ "$RUNNER_ARCH" != X64 ] || ! python3 -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then echo "::warning title=Drel adversarial tests::Drel's pinned DeepTeam runs only on a Linux x64 runner with Python 3.12, such as ubuntu-latest. Nothing was installed; only Drel's own tests ran."; exit 0; fi
+        cat > "$RUNNER_TEMP/drel-deepteam-requirements.txt" <<'DREL_DEEPTEAM_LOCK'
+        aiohappyeyeballs==2.7.1 --hash=sha256:9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472
+        aiohttp==3.14.5 --hash=sha256:20f085697d7e911f1f73c43ed03fafbed1e7121797e2eb5428efa80398060584
+        aiosignal==1.4.0 --hash=sha256:053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e
+        annotated-doc==0.0.5 --hash=sha256:117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101
+        annotated-types==0.8.0 --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
+        anthropic==1.15.0 --hash=sha256:10189a7993c5c71a0a2d4bb80020ca6a2fd27679f51e627405da37251d15ff49
+        anyio==4.15.1 --hash=sha256:6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101
+        attrs==26.1.0 --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
+        backoff==2.2.1 --hash=sha256:63579f9a0628e06278f7e47b7d7d5b6ce20dc65c5e96a6f3ca99a6adca0396e8
+        certifi==2026.7.22 --hash=sha256:62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775
+        charset-normalizer==3.5.2 --hash=sha256:3d31298449090ab8d47b7b1b2a555ff73cac7ed438a08b7ac160980c7ebed649
+        click==8.3.3 --hash=sha256:a2bf429bb3033c89fa4936ffb35d5cb471e3719e1f3c8a7c3fff0b8314305613
+        deepeval==4.3.1 --hash=sha256:a269343d74232b43aa75501d77b21bfacbad2701f3134a5ad76589489e0b7789
+        deepteam==1.0.10 --hash=sha256:ab818f5f3fd7924104e11e3e3951df8a19a6d029e305be55339b477b99605a76
+        distro==1.9.0 --hash=sha256:7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2
+        docstring-parser==0.18.0 --hash=sha256:b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b
+        execnet==2.1.2 --hash=sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec
+        frozenlist==1.8.0 --hash=sha256:494a5952b1c597ba44e0e78113a7266e656b9794eec897b19ead706bd7074383
+        grpcio==1.84.0 --hash=sha256:b44f0a0fc7bc6677d38cc80bca1a32814ce6c8f200fb8b3c1a61c9d77eaefbf3
+        h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
+        httpcore2==2.13.1 --hash=sha256:e1e05d4f25f7d7d496bfb96748f6f4b67657b03da069b3a68c36069f3db73d0a
+        httpx2==2.13.1 --hash=sha256:6dff50fabc270ee5fd25d845d0b078ed20564579744d6d962850975996d2f9a4
+        idna==3.20 --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
+        iniconfig==2.3.1 --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
+        jinja2==3.1.6 --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
+        jiter==0.17.0 --hash=sha256:8c21265b251d99bbb40080d178a8953e35601d3a1564e05c4de4c0d2ca616797
+        markdown-it-py==4.2.0 --hash=sha256:9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a
+        markupsafe==3.0.4 --hash=sha256:8e124f974786f831d6043728e38296969d3579db8896fe004682f5758e613581
+        mdurl==0.1.2 --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
+        multidict==7.1.0 --hash=sha256:fed6b7705d49dd07e5e0dd5f5c873fc44047e92d714299b13245b5fecac49d01
+        nest-asyncio==1.6.0 --hash=sha256:87af6efd6b5e897c81050477ef65c62e2b2f35d51703cae01aff2905b1852e1c
+        openai==3.35.0 --hash=sha256:c93c5dfd1f677241b8bac333b1d9dcad86527cd016d797320d0a74b7ddaf7eaa
+        opentelemetry-api==1.45.1 --hash=sha256:b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb
+        opentelemetry-sdk==1.45.1 --hash=sha256:c604c11dc429810812348989115fa44bd558772a3d7442afc43d024f2c250ca4
+        opentelemetry-semantic-conventions==0.66b1 --hash=sha256:d4cddeb4315490b35213f55e2bdc9ac54bb1e4d318927475bed62b35545e581b
+        packaging==26.3 --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
+        pluggy==1.7.0 --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec
+        portalocker==4.4.1 --hash=sha256:4a184e8fb1adb37e078ca1804f1b7c0d8e73d81136790b1ad695ae8f1c8be291
+        posthog==7.71.0 --hash=sha256:52cb1320b7e178b36ef7594cf15b4a8c492c24d4d1c46700f5bee0089ba5c6ac
+        prompt-toolkit==3.0.53 --hash=sha256:01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2
+        propcache==0.5.4 --hash=sha256:2814ecd8e818f487bee4b0f921bc4d1c176cc5fc71ac0f072d0fa67eda4ac14b
+        pydantic==2.14.1 --hash=sha256:9195d967ec791692a04438115466764fb8b9a27b31f14a760437694f40d6b454
+        pydantic-core==2.50.1 --hash=sha256:93ba4e9d8210d941c200431a56b2c0400b131865947903937ed3ec5404307d2e
+        pydantic-settings==2.16.0 --hash=sha256:7e73acf7f61936a15e5a3b6eedaea29f133357faf7272f2607ba479b049dd7f2
+        pyfiglet==1.0.4 --hash=sha256:65b57b7a8e1dff8a67dc8e940a117238661d5e14c3e49121032bd404d9b2b39f
+        pygments==2.21.0 --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
+        pytest==9.1.1 --hash=sha256:37a86b45efb9a47a61a36449063e8e18d0cab3161329fc099eb21783169c4f0c
+        pytest-asyncio==1.4.0 --hash=sha256:933ca923a23075a87fb7070c0ec272a6848489824d887c85c812670932835aa1
+        pytest-repeat==0.9.4 --hash=sha256:c1738b4e412a6f3b3b9e0b8b29fcd7a423e50f87381ad9307ef6f5a8601139f3
+        pytest-rerunfailures==16.7 --hash=sha256:edf1886209c2b7dafe35b5bf1708d6ec40ccf6c6b357f0f02807efcec0204c99
+        pytest-xdist==3.8.0 --hash=sha256:202ca578cfeb7370784a8c33d6d05bc6e13b4f25b5053c30a152269fd10f0b88
+        python-dotenv==1.2.4 --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc
+        pyyaml==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc
+        questionary==2.1.1 --hash=sha256:a51af13f345f1cdea62347589fbb6df3b290306ab8930713bfae4d475a7d4a59
+        requests==2.34.2 --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
+        rich==14.3.4 --hash=sha256:07e7adb4690f68864777b1450859253bed81a99a31ac321ac1817b2313558952
+        sentry-sdk==2.72.0 --hash=sha256:3e13ace4ffd0b3cc78288236edfc4e4bd90eb12a396cc5845fa10a58ff289f50
+        setuptools==84.0.0 --hash=sha256:51a52592b3b99e102b609654876bd65f19f999935166d1352678931132b0c670
+        shellingham==1.5.4 --hash=sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686
+        sniffio==1.3.1 --hash=sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2
+        tabulate==0.9.0 --hash=sha256:024ca478df22e9340661486f85298cff5f6dcdba14f3813e8830015b9ed1948f
+        tenacity==9.2.1 --hash=sha256:9e56f17539296baab7beabb08b92f6ee3d7be92d8be72d763360677c2ad6580e
+        tqdm==4.70.1 --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73
+        truststore==0.10.5 --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c
+        typer==0.27.3 --hash=sha256:e50022f28b82a86313e54501317a1db64bf8f8d036ff8cfe5ca7e47675454aff
+        typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+        typing-inspection==0.4.4 --hash=sha256:65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147
+        urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3
+        wcwidth==0.9.2 --hash=sha256:751bef0ab404b6a1dc028b56b4b85d46486be1c55833f80da533e42dc691f389
+        wheel==0.48.0 --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab
+        yarl==1.25.1 --hash=sha256:c6f117789d22dce188e5754e8bc65b7e6ebf8cb73963b9fa761f672a5883769d
+        DREL_DEEPTEAM_LOCK
+        if ! python3 -m venv "$RUNNER_TEMP/drel-deepteam" || ! "$RUNNER_TEMP/drel-deepteam/bin/python" -I -m pip --isolated install --require-hashes --no-deps --only-binary :all: --no-cache-dir --disable-pip-version-check --index-url https://pypi.org/simple -r "$RUNNER_TEMP/drel-deepteam-requirements.txt"; then echo "::warning title=Drel adversarial tests::Drel's pinned DeepTeam didn't install: pip installs only the exact files Drel locked by hash. Nothing ran; only Drel's own tests ran."; rm -rf "$RUNNER_TEMP/drel-deepteam"; exit 0; fi
+        echo "ready=1" >> "$GITHUB_OUTPUT"
+    - name: Drel adversarial tests
+      shell: bash
+      env:
+        DREL_CLI_VERSION: "0.5.0"
+        DREL_CLI_SHA256: "cb7664a5d43815f630429a75106b7801191b3d8ccac8f1567ab2caee2decfeaf"
+        DREL_CI_TOKEN: ${{ inputs.token }}
+        DREL_TARGET_URL: ${{ inputs.target-url }}
+        DREL_PLAN: ${{ inputs.plan }}
+        DREL_APP_URL: ${{ inputs.drel-url }}
+        DREL_DEEPTEAM: ${{ steps.drel-deepteam.outputs.ready }}
+        DREL_DEEPTEAM_PYTHON: ${{ runner.temp }}/drel-deepteam/bin/python
+        DREL_DEEPTEAM_PROVIDER: ${{ inputs.deepteam-provider }}
+        DREL_DEEPTEAM_MODEL: ${{ inputs.deepteam-model }}
+        DREL_DEEPTEAM_API_KEY: ${{ inputs.deepteam-api-key }}
+        DREL_DEEPTEAM_AZURE_ENDPOINT: ${{ inputs.deepteam-azure-endpoint }}
+        DREL_DEEPTEAM_AZURE_DEPLOYMENT: ${{ inputs.deepteam-azure-deployment }}
+        DREL_DEEPTEAM_AZURE_API_VERSION: ${{ inputs.deepteam-azure-api-version }}
+      run: |
+        status=$(curl -sSL -D "$RUNNER_TEMP/drel-headers" -o "$RUNNER_TEMP/drel-adversarial.mjs" -w "%{http_code}" -H "Authorization: Bearer $DREL_CI_TOKEN" -H "X-Drel-Run: $GITHUB_REPOSITORY_ID/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" "$DREL_APP_URL/api/adversarial-tests/cli/$DREL_CLI_VERSION") || status=000
+        if [ "$status" = 503 ] && grep -qi '^X-Drel-Recorded: *1' "$RUNNER_TEMP/drel-headers"; then echo "::warning title=Couldn't check - Drel adversarial tests::Drel couldn't send the tests to this run (HTTP 503). Drel doesn't count this run as a failure. Re-run the workflow."; exit 1; fi
+        if [ "$status" != 200 ]; then echo "::error title=Drel adversarial tests::Drel didn't send the tests (HTTP $status)."; cat "$RUNNER_TEMP/drel-adversarial.mjs" 2>/dev/null || true; exit 1; fi
+        echo "$DREL_CLI_SHA256  $RUNNER_TEMP/drel-adversarial.mjs" | sha256sum -c -
+        node "$RUNNER_TEMP/drel-adversarial.mjs" run --plan "$DREL_PLAN"
+    - name: Upload the report for Drel
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          drel-adversarial-report.json
+          drel-deepteam-reduced.json
+        if-no-files-found: warn
